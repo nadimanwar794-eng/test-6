@@ -60,7 +60,11 @@ app.use((req, res, next) => {
   next();
 });
 
-(async () => {
+let initialized = false;
+
+async function initializeApp() {
+  if (initialized) return;
+
   setupAuth(app);
   await registerRoutes(httpServer, app);
 
@@ -77,26 +81,27 @@ app.use((req, res, next) => {
     return res.status(status).json({ message });
   });
 
-  // importantly only setup vite in development and after
-  // setting up all the other routes so the catch-all route
-  // doesn't interfere with the other routes
+  // UPDATED: Ab ye Vercel par bhi static files (frontend) serve karega
   if (process.env.NODE_ENV === "production") {
-    serveStatic(app);
+    try {
+      serveStatic(app);
+    } catch (e) {
+      console.log("Static file serving skipped or failed:", e);
+    }
   } else {
+    // Development mode
     const { setupVite } = await import("./vite");
     await setupVite(httpServer, app);
   }
+  
+  initialized = true;
+}
 
-  // ALWAYS serve the app on the port specified in the environment variable PORT
-  // Other ports are firewalled. Default to 5000 if not specified.
-  // this serves both the API and the client.
-  // It is the only port that is not firewalled.
-  const port = parseInt(process.env.PORT || "5000", 10);
-  if (process.env.VERCEL) {
-    // In Vercel, we don't call httpServer.listen ourselves
-    // But we need to make sure routes are registered
-    log("Vercel environment detected");
-  } else {
+// Start server locally (Vercel serverless environment mein ye skip hota hai, jo sahi hai)
+if (!process.env.VERCEL) {
+  (async () => {
+    await initializeApp();
+    const port = parseInt(process.env.PORT || "5000", 10);
     httpServer.listen(
       {
         port,
@@ -107,7 +112,11 @@ app.use((req, res, next) => {
         log(`serving on port ${port}`);
       },
     );
-  }
-})();
+  })();
+}
 
-export default app;
+// Export for Vercel Serverless
+export default async (req: Request, res: Response) => {
+  await initializeApp();
+  app(req, res);
+};
